@@ -1,6 +1,8 @@
 # scPertEcho
 
-scPertEcho predicts how genes respond to a human genetic perturbation in a specified cell state. It encodes the perturbed gene, expression in untreated cells and each output gene. A previous measurement of the same perturbation can refine the forecast. The toolkit also assigns two anonymous response profiles to two candidate perturbations.
+scPertEcho predicts how perturbing one gene changes the expression of other genes in a specified population of human cells. The network uses the target gene, gene expression in untreated cells and the identity of each downstream gene. If the same target was perturbed in another experiment, its measured response can refine the forecast.
+
+Use `predict` to forecast changes in the new population. Use `match` when two known genes have each been perturbed in a separate group of cells and the group labels are hidden. It compares forecasts for both genes with the two observed responses and reports which assignment gives the smaller total error.
 
 ## Install
 
@@ -17,9 +19,9 @@ scpertecho --help
 
 For profile matching alone, `python -m pip install .` installs NumPy and the command-line tools. Prediction runs on CPU with PyTorch. A versioned wheel, software archive, fitted weights and input transforms are available in [release 1.0.0](https://github.com/Qiu-Shizheng/scPertEcho/releases/tag/v1.0.0).
 
-## 1. Identify two anonymous profiles
+## 1. Match two known perturbations to their cell groups
 
-Run this example from the cloned repository. It uses invented expression changes and runs without model downloads.
+Run this example from the cloned repository. The forecast rows are labelled by the perturbed gene, and the observed rows are labelled by cell group. The example uses invented expression changes and runs without model downloads.
 
 ```sh
 scpertecho match \
@@ -87,9 +89,9 @@ scpertecho predict --weights scPertEcho-weights-1.0.0.npz \
   --records records.npz --output assisted.npz
 ```
 
-Calibration uses, for each target row and output gene, a reference mean response, a positive standard deviation and a prior log odds of differential expression. Use values estimated from comparable reference screens. The full predictor adds the scaled neural residual to the reference mean and adds the differential-expression residual to the prior log odds before the sigmoid. Optional compatible measurements then update both outputs. For a user-supplied reference collection, the forecast reflects that collection. [Input schema and a worked construction](docs/input-format.md).
+Calibration uses, for each target row and output gene, a reference mean response, a positive standard deviation and a prior log odds of differential expression. Estimate these values from comparable perturbation experiments using the same expression scale. The full predictor adds the scaled neural residual to the reference mean and adds the differential-expression residual to the prior log odds before the sigmoid. Optional compatible measurements then update both outputs. For a user-supplied reference collection, the forecast reflects that collection. [Input schema and a worked construction](docs/input-format.md).
 
-The [model card](docs/model-card.md) describes the fitted weights, training data, numerical verification and scope of the reported biological results.
+The [model card](docs/model-card.md) explains how to interpret the network outputs, profile matches and comparisons with measured responses.
 
 ## Python API
 

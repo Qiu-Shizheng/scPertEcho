@@ -4,11 +4,35 @@ scPertEcho estimates population-average responses to human genetic perturbations
 
 ## Interpretation
 
-The network returns standardised RNA residuals and differential-expression logit residuals. Gene-specific reference moments place these outputs on the response and score scales. An optional additional measurement of the same target supplies an empirical correction. The resulting differential-expression score ranks genes. Its calibration depends on the reference assay and the labels used for fitting.
+Each output row represents one target gene in one cell population. Each column represents a downstream gene.
 
-The main biological evaluation asked whether two predicted profiles distinguish the responses to two specified perturbations in independent experiments. The published model with its full reference collection attained 63.1% mean identification across five studies and 65.5% across three human developmental studies. The 50% chance level applies to this two-candidate task. With the same measured correction, the strongest comparator on the three-study panel reached 65.2%. Agreement with the ordering of individual transcript changes was weaker. A calibrated run with a different reference collection constitutes a different experimental setting.
+| Output | Interpretation |
+| --- | --- |
+| `rna_residual` | Network estimate of the expression change relative to a typical perturbation response, in standardised units. |
+| `de_logit_residual` | Network adjustment to the prior log odds that a gene is differentially expressed. |
+| `response` | Predicted difference in mean expression between perturbed and control cells, on the supplied calibration scale. Positive values indicate increased expression. |
+| `de_score` | Estimated probability of differential expression under the supplied assay calibration. Its interpretation depends on how differential expression was called in the reference data. |
 
-The public toolkit provides frozen weights, the fitted gene/anchor transforms and the RNA and DE record-integration formula. Supply your own authorised records and calibration tables to use the measured-reference mode. Each input and output has a row and gene axis, so assay settings and comparisons can be recorded alongside results.
+Supply calibration to obtain `response` and `de_score`. A previous measurement of the same perturbation can refine both. Use signed expression changes on the same scale as the observed responses for profile matching. [Calibration and measurement formats](input-format.md)
+
+## Identifying perturbations across cell states
+
+Two known genes are perturbed separately in cells of the same type. With the gene labels hidden, the task is to match each gene to the cell group where it was perturbed. Choosing between the two assignments at random gives 50% accuracy. In human developmental cells, scPertEcho reached 65.5% mean identification accuracy and the closest competing predictor reached 65.2% when both received the same adjustment from earlier measurements. Across the broader five-study evaluation, scPertEcho reached 63.1%. Agreement with the ordering of individual transcript changes was weaker.
+
+### Comparisons with measured responses
+
+Consider an experiment in K562 chronic myeloid leukaemia cells. The source of the comparison profile determines which question a match answers.
+
+| Profiles matched to the experimental observations | Question |
+| --- | --- |
+| Forecasts for each target in the K562 cells under study | Can the predictor distinguish the two perturbations in this population? |
+| Responses measured in two random halves of the same experiment | How well does the expression pattern repeat when the sampled cells change? |
+| Responses to the same targets measured in an independent K562 experiment | Which differences between the two perturbations persist across experiments in the same cell line? |
+| Earlier responses to each target, averaged with weights based on similarity between control cells | How informative are the existing measurements when transferred directly? |
+
+The matching calculation is the same in each case. The random-split comparison uses cell groups drawn from a common experiment, so its accuracy describes within-experiment repeatability.
+
+For a new experiment, supply your own calibration tables and any compatible earlier measurements. The chosen experiments determine which target-specific evidence is available.
 
 ## Verification
 
@@ -18,7 +42,7 @@ The application-level examples and their expected numerical outputs are in [the 
 
 ## Data and attribution
 
-The fitted model used the Replogle–Nadig, Jiang, X-Atlas/Orion, Arc H1 and Zhu primary T-cell screens. The public encoder reads pinned gene-description embeddings from Arc's PIE sources. Their dataset card identifies the original NCBI Gene descriptions and the embedding model. Users obtain the two gene-text files directly from the originating repository and use them under the original providers' terms. The public release contains the model's fitted principal-component transform and normalisation parameters. Expression matrices, individual cell records and third-party embedding arrays remain available through the original providers.
+Training data included genome-scale screens in chronic myeloid leukaemia, retinal pigment epithelial and liver tumour cells, signalling-gene perturbations in cancer cell lines, colorectal cancer and kidney-derived cells from X-Atlas/Orion, H1 human embryonic stem cells and primary CD4 T cells. The public encoder reads pinned gene-description embeddings from Arc's PIE sources. Their dataset card identifies the original NCBI Gene descriptions and the embedding model. Users obtain the two gene-text files directly from the originating repository and use them under the original providers' terms. The public release contains the model's fitted principal-component transform and normalisation parameters. Expression matrices, individual cell records and third-party embedding arrays remain available through the original providers.
 
 - [Replogle genome-scale Perturb-seq](https://doi.org/10.1016/j.cell.2022.05.013) and [Nadig et al.](https://doi.org/10.1038/s41588-025-02169-3)
 - [Jiang signalling screens](https://doi.org/10.1038/s41556-025-01622-z)
