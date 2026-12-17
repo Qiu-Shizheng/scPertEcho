@@ -1,65 +1,40 @@
-"""Command-line tools for the scPertEcho model and two-profile assignment."""
+"""Compare response profiles and reproduce scPertEcho scores."""
+
 import argparse
 import json
 from pathlib import Path
-import numpy as np
-from .encoding import encode
-from .matching import match_files
 
-def save(path, data):
-    path = Path(path)
-    path.parent.mkdir(parents=True,exist_ok=True)
-    with path.open("xb") as handle:
-        try:
-            np.savez_compressed(handle, **data)
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
+from . import __version__
+from .matching import match_files
+from .reproduce import reproduce
 
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(prog="scpertecho",description=__doc__)
-    commands=parser.add_subparsers(dest="command",required=True)
-    def command(name, description, fields):
-        part=commands.add_parser(name,help=description,description=description)
-        for key,message in fields:
-            part.add_argument("--"+key,required=True,type=Path,help=message)
-        return part
-    command("match","Assign two anonymous profiles to two candidate perturbations.",
-            [("forecasts","Two predicted response profiles, CSV"),("observed","Two anonymous profiles, CSV"),
-             ("panel","Prespecified panel of common genes, CSV"),("exclude","Genes targeted by the screening library, CSV")])
-    command("demo","Run the frozen network and record correction on invented numerical inputs.",
-            [("weights","Public fitted weight NPZ"),("output","New result NPZ")])
-    command("encode","Encode target symbols and untreated expression using the fitted transforms.",
-            [("encoding","Public fitted input transforms"),("annotations","Arc PIE gene_text directory"),
-             ("controls","Untreated control averages, CSV"),("targets","Target and context table, CSV"),
-             ("genes","Prespecified output gene IDs, CSV"),("output","New encoded input NPZ")])
-    infer=command("predict","Forecast from prepared model inputs.",
-                  [("weights","Public fitted weight NPZ"),("inputs","Encoded inputs from encode or the Python API"),("output","New result NPZ")])
-    infer.add_argument("--calibration",type=Path,help="Aligned per-target reference means, scales and prior DE log odds")
-    infer.add_argument("--records",type=Path,help="Aligned eligible measured records for the same targets")
-    args=parser.parse_args(argv)
-    if args.command=="match":
-        print(json.dumps(match_files(args.forecasts,args.observed,args.panel,args.exclude),indent=2))
-    elif args.command=="encode":
-        out=encode(args.encoding,args.annotations,args.controls,args.targets,args.genes)
-        save(args.output,out)
-        print(f"{len(out['row_id'])} target rows and {len(out['gene_id'])} output genes")
-    else:
-        from .model import load_model, predict
-        model=load_model(args.weights)
-        if args.command=="demo":
-            from .demo import demo_inputs
-            out=predict(model,*demo_inputs())
-        else:
-            out=predict(model,args.inputs,args.calibration,args.records)
-        save(args.output,out)
-        report={"rows":len(out["row_id"]),"genes":len(out["gene_id"]),"outputs":list(out)}
-        if args.command=="demo":
-            report["first_response"]=round(float(out["response"][0,0]),6)
-            report["first_de_score"]=round(float(out["de_score"][0,0]),6)
-        print(json.dumps(report,indent=2))
-
-
-if __name__=="__main__":
-    main()
+    parser = argparse.ArgumentParser(prog="scpertecho", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+    match = sub.add_parser("match", help="Assign two observed responses to two predicted profiles")
+    for key, help_text in [
+        ("forecasts", "Two predicted response profiles, CSV"),
+        ("observed", "Two anonymous response profiles, CSV"),
+        ("panel", "Prespecified panel of common genes, CSV"),
+        ("exclude", "Genes directly targeted by the screen, CSV"),
+    ]:
+        match.add_argument("--" + key, required=True, type=Path, help=help_text)
+    replay = sub.add_parser("reproduce", help="Run benchmark analyses on the included statistics")
+    replay.add_argument("--analysis", choices=("score", "labels", "selective", "diagnostics", "all"), default="all")
+    replay.add_argument("--output", required=True, type=Path, help="New directory for output tables")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "match":
+            result = match_files(args.forecasts, args.observed, args.panel, args.exclude)
+            print(json.dumps(result, indent=2, allow_nan=False))
+        elif args.command == "reproduce":
+            tables = reproduce(args.output, args.analysis)
+            if args.analysis in ("all", "score"):
+                print("All 100 benchmark estimates agree with the reference table.")
+            for path in tables:
+                print(path)
+    except (ValueError, OSError, FloatingPointError, AssertionError) as exc:
+        parser.error(str(exc))
+    return 0

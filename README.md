@@ -1,27 +1,72 @@
 # scPertEcho
 
-scPertEcho predicts how perturbing one gene changes the expression of other genes in a specified population of human cells. The network uses the target gene, gene expression in untreated cells and the identity of each downstream gene. If the same target was perturbed in another experiment, its measured response can refine the forecast.
+scPertEcho estimates the average change in expression after perturbing one gene in a specified cell population. The [PyTorch implementation](src/scpertecho/network.py) combines gene features, control expression and earlier measurements of the same perturbation. The scoring tools test whether the estimates distinguish the perturbed genes and how closely they track the measured expression changes.
 
-Use `predict` to forecast changes in the new population. Use `match` when two known genes have each been perturbed in a separate group of cells and the group labels are hidden. It compares forecasts for both genes with the two observed responses and reports which assignment gives the smaller total error.
+The seven-state benchmark runs with the data included here. For new predictions, request the fitted weights and aligned feature inputs, including the source bank, from the corresponding authors of the paper. The [network guide](docs/network.md) gives a runnable example with synthetic inputs and explains each tensor.
+
+Use **match** for two samples with hidden target labels, **score_profiles** for eight samples with known labels and **reproduce** for the seven-state comparison. The package includes aggregate statistics for scPertEcho and 19 comparison settings. All scoring commands run on a CPU with NumPy.
 
 ## Install
 
-Use Python 3.10 or later. For prediction and matching, install the package in a virtual environment.
+Use Python 3.10 or later. Run the examples from the repository root.
 
 ```sh
 git clone https://github.com/Qiu-Shizheng/scPertEcho.git
 cd scPertEcho
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install '.[inference]'
+python -m pip install .
 scpertecho --help
 ```
 
-For profile matching alone, `python -m pip install .` installs NumPy and the command-line tools. Prediction runs on CPU with PyTorch. A versioned wheel, software archive, fitted weights and input transforms are available in [release 1.0.0](https://github.com/Qiu-Shizheng/scPertEcho/releases/tag/v1.0.0).
+The same commands are available through `python -m scpertecho`.
 
-## 1. Match two known perturbations to their cell groups
+## Run the network example
 
-Run this example from the cloned repository. The forecast rows are labelled by the perturbed gene, and the observed rows are labelled by cell group. The example uses invented expression changes and runs without model downloads.
+To use the Python inference API, install the optional PyTorch dependency.
+
+```sh
+python -m pip install '.[inference]'
+python -m unittest discover -s tests -p test_network.py -v
+```
+
+The test runs the model on artificial tensors and checks the output shape, the order of requested genes and the handling of a target with no earlier measurement. Follow the [network guide](docs/network.md) to inspect the output. The benchmark commands below use precomputed aggregate statistics and require only the base package.
+
+## Reproduce the main comparison
+
+```sh
+scpertecho reproduce --output results
+```
+
+Choose a new output folder for each run. The command verifies the checksums of the bundled data, recomputes 100 estimates from seven sets of aggregate statistics and compares each estimate with its reference value at an absolute tolerance of 10⁻⁹. It also evaluates label reassignment, selective matching and the coverage and correlation analyses in Fig. 7. The resulting tables contain all 20 settings.
+
+| Option | Output files | Question |
+| --- | --- | --- |
+| `--analysis score` | `estimates.csv`, `by_state.csv` | How accurately does each method identify perturbations and predict expression? |
+| `--analysis labels` | `Label_summary.csv`, `Label_distribution.csv` | How does accuracy change when measured responses exchange labels within groups of equally covered genes? |
+| `--analysis selective` | `Selective_pair_accuracy.csv`, `Selective_pair_accuracy_by_state.csv`, `Shared_pair_subsets.csv` | How accurately does each method identify pairs with distinct predicted responses? |
+| `--analysis diagnostics` | `diagnostic_states.csv`, `diagnostic_summary.csv` | How does accuracy vary with prior measurement coverage? How much of the correlation comes from variation between targets? |
+| `--analysis all` | All nine tables | Default |
+
+The scPertEcho row in `estimates.csv` should match these rounded values.
+
+| Pair matching | Eight-way identification | Distance ratio | Pearson correlation | Mean squared error |
+| ---: | ---: | ---: | ---: | ---: |
+| 71.3622% | 30.4386% | 1.18906 | 0.118903 | 0.00301436 |
+
+Pair matching and eight-way identification score the identity of a perturbation. Pearson correlation and mean squared error describe the agreement between individual predicted and measured gene changes. The distance ratio compares the measured separation of eight responses with the average over all pairs in the same cell population. It reflects both response magnitude and differences in the pattern of change.
+
+### Reproduce the Fig. 7 diagnostics
+
+```sh
+scpertecho reproduce --analysis diagnostics --output figure7
+```
+
+The corresponding Python call is `reproduce("figure7-api", analysis="diagnostics")`. Both tables cover all 20 settings. The summary gives eight-way accuracy for each subgroup, two contributions to Pearson correlation and paired intervals for differences between methods. Each difference equals the scPertEcho estimate minus the estimate for the named comparator. These analyses use the same forecasts and target groups as the main comparison.
+
+## Match two profiles
+
+In this example a different candidate gene was perturbed in each of two cell groups. The column order differs between the two CSVs. The program aligns gene identifiers, removes directly targeted genes and compares the two assignments by total squared error.
 
 ```sh
 scpertecho match \
@@ -31,80 +76,49 @@ scpertecho match \
   --exclude examples/matching/screen_targets.csv
 ```
 
-The assignment is `candidate-A → sample-2` and `candidate-B → sample-1`. The total squared errors for the direct and swapped assignments are 16 and 0, respectively. Three downstream genes contribute after excluding one directly targeted gene.
+The example uses invented values. Three downstream genes remain after one exclusion. Candidate A matches sample 2 and candidate B matches sample 1. The direct and swapped costs are 16 and 0. Equal costs give a null assignment and a true tie flag.
 
-For your data, supply two rows in each table, with distinct `sample_id` values and columns named by gene. Predictions and measurements must describe signed changes from untreated controls in the same units. Predefine the genes that can be measured in both samples and list them under `canonical_gene` in the panel CSV. List every gene targeted in the screening library in the exclusion CSV. A header-only exclusion file is valid when the common panel already omits all targeted genes. Column order can differ between files. Equal assignment costs return `"tie": true` and `"assignment": null`.
+For your own data, use signed expression changes from matched controls on the same scale in both tables.
 
-## 2. Run the frozen network and measured-record correction
+| File | Required columns and rows |
+| --- | --- |
+| Forecasts | `sample_id` followed by one column per retained gene. Two rows labelled by candidate. |
+| Observations | `sample_id` followed by one column per retained gene. Two rows labelled by sample. |
+| Panel | A single `canonical_gene` column listing the common genes defined before scoring. |
+| Exclusions | A single `canonical_gene` column for all targets of the screening library. A header alone is valid if the panel already excludes every target. |
 
-Download the project's fitted tensors (25 arrays with 1,298,528 learned parameters) and fitted input transforms once.
-
-```sh
-base=https://github.com/Qiu-Shizheng/scPertEcho/releases/download/v1.0.0
-curl -fLO "$base/scPertEcho-weights-1.0.0.npz"
-curl -fLO "$base/scPertEcho-encoding-1.0.0.npz"
-curl -fLO "$base/scPertEcho-SHA256SUMS.txt"
-sha256sum --ignore-missing -c scPertEcho-SHA256SUMS.txt
-
-scpertecho demo --weights scPertEcho-weights-1.0.0.npz --output demo.npz
-```
-
-This demo uses invented numerical features, two target rows, four output genes, a reference expression scale and two measured-record examples. It runs both learned output heads and the published record correction. The output contains `rna_residual` (standardised response) and `de_logit_residual` (change in differential-expression log odds), followed by calibrated `response` and `de_score`. With release 1.0.0, the first returned response is **0.027071** and the first differential-expression score is **0.257379** (rounded to six places). These numbers describe the invented example.
-
-## 3. Forecast from untreated expression and target names
-
-Download the two files of the Arc Institute PIE gene-text resource directly from the upstream repository. The frozen preprocessing expects the revision below. The published fitted transform maps its 3,072-dimensional gene descriptions into the model's 128-dimensional input coordinates.
-
-```sh
-mkdir -p gene_text
-src=https://huggingface.co/datasets/arcinstitute/PIE_sources/resolve/fb624a5158a7f37dfa13a015cdacadb985549d26/gene_text
-curl -fL "$src/meta.json" -o gene_text/meta.json
-curl -fL "$src/embeddings.npy" -o gene_text/embeddings.npy
-
-python examples/make_control_demo.py scPertEcho-encoding-1.0.0.npz control-demo
-scpertecho encode --encoding scPertEcho-encoding-1.0.0.npz \
-  --annotations gene_text --controls control-demo/controls.csv \
-  --targets control-demo/targets.csv --genes control-demo/genes.csv \
-  --output encoded.npz
-scpertecho predict --weights scPertEcho-weights-1.0.0.npz \
-  --inputs encoded.npz --output forecast.npz
-python -c "import numpy as np; p=np.load('forecast.npz'); print(p['row_id'], p['gene_id']); print(p['rna_residual'])"
-```
-
-The example prepares an invented untreated profile, two developmental target symbols (GATA6 and SOX17) and five named downstream genes. It returns a 2 × 5 matrix for each learned head. The first standardised RNA residual is about **0.0035145**. To analyse your experiment, replace the three CSVs.
-
-| File | Required columns | Biological meaning |
-| --- | --- | --- |
-| `controls.csv` | `canonical_gene`, one column per context | For each gene, the mean across untreated cells of per-cell log(1 + counts per 10,000). At least 410 of the 512 trained anchor genes are required. |
-| `targets.csv` | `row_id,target,context` | A unique name for each perturbation–context combination, a human gene symbol and the matching control column. |
-| `genes.csv` | `canonical_gene` | Ordered, distinct Ensembl IDs of output genes on the trained gene axis. |
-
-The public encoder supports the mean-cell log-normalised assay. The frozen transform fills each missing control anchor with zero on the normalised scale. Unmatched gene-description symbols receive the fallback zero annotation. `encoded.npz` records annotation coverage so users can inspect it. The basic prediction gives network residuals. To predict signed expression changes in a reference scale, add the calibration and optional records described below.
-
-## 4. Supply calibrated expression scales and previous measurements
-
-```sh
-scpertecho predict --weights scPertEcho-weights-1.0.0.npz \
-  --inputs encoded.npz --calibration calibration.npz \
-  --records records.npz --output assisted.npz
-```
-
-Calibration uses, for each target row and output gene, a reference mean response, a positive standard deviation and a prior log odds of differential expression. Estimate these values from comparable perturbation experiments using the same expression scale. The full predictor adds the scaled neural residual to the reference mean and adds the differential-expression residual to the prior log odds before the sigmoid. Optional compatible measurements then update both outputs. For a user-supplied reference collection, the forecast reflects that collection. [Input schema and a worked construction](docs/input-format.md).
-
-The [model card](docs/model-card.md) explains how to interpret the network outputs, profile matches and comparisons with measured responses.
-
-## Python API
+## Python examples
 
 ```python
-from scpertecho.model import load_model, predict
-from scpertecho.matching import match_profiles
+import numpy as np
+from scpertecho import match_profiles, score_profiles, reproduce
 
-model = load_model("scPertEcho-weights-1.0.0.npz")
-scores = predict(model, "encoded.npz")
-# Optional: predict(model, "encoded.npz", "calibration.npz", "records.npz")
-print(scores["rna_residual"].shape)
+result = match_profiles(
+    forecasts=[[1, 0, -1], [-1, 0, 1]],
+    observed=[[-1, 0, 1], [1, 0, -1]],
+    forecast_ids=["candidate-A", "candidate-B"],
+    observed_ids=["sample-1", "sample-2"],
+    genes=["G1", "G2", "G3"],
+    exclude=[],
+)
+print(result["assignment"])
 
-assignment = match_profiles([[1, -1], [-1, 1]], [[-1, 1], [1, -1]],
-                            ["A", "B"], ["sample-1", "sample-2"], ["g1", "g2"], [])
-print(assignment["assignment"])  # {'A': 'sample-2', 'B': 'sample-1'}
+# Eight aligned profiles with one distinct, nonzero entry per row.
+profiles = np.eye(8)
+scores = score_profiles(profiles, profiles)
+print(scores["eight_way_accuracy_pct"])  # 100.0
+
+# Use a fresh output directory.
+tables = reproduce("main-scores", analysis="score")
+print([p.name for p in tables])
+```
+
+`score_profiles` accepts two finite arrays with eight aligned targets as rows and the same downstream genes as columns. Remove directly targeted genes before calling this function. Each row needs variation across genes for Pearson correlation. The function returns `pair_accuracy_pct`, `eight_way_accuracy_pct`, `pearson` and `mse`. Its scores describe one group of eight targets. The seven-state benchmark averages over 10,000 shared groups in each state.
+
+## Data and tests
+
+See [the benchmark guide](docs/benchmark.md) for study accessions, matrix definitions, tie handling, weighting and the additional checks. The comparison uses aggregate products of fixed forecasts and measured responses. No network access is needed after installation.
+
+```sh
+python -m unittest discover -s tests -v
 ```

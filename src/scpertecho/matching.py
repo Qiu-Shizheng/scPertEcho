@@ -1,50 +1,87 @@
-"""Identify which of two perturbations produced each of two anonymous response profiles."""
+"""Assign two response profiles on a shared set of genes."""
+
+import csv
+from pathlib import Path
+
 import numpy as np
-from .tables import read_table, unique
+
+
+def _unique(items, label, allow_empty=False):
+    if isinstance(items, (str, bytes)):
+        raise ValueError(f"Provide a sequence of {label}")
+    values = list(items)
+    if (
+        (not values and not allow_empty)
+        or any(not isinstance(x, str) or not x or x.strip() != x for x in values)
+        or len(values) != len(set(values))
+    ):
+        raise ValueError(f"Expected unique, nonempty {label}")
+    return values
 
 
 def match_profiles(forecasts, observed, forecast_ids, observed_ids, genes, exclude):
-    """Compare the two assignments on the prespecified common panel after target exclusion."""
-    genes = unique(genes, "gene identifiers")
-    forecast_ids = unique(forecast_ids, "candidate identifiers")
-    observed_ids = unique(observed_ids, "sample identifiers")
+    """Return the lower-cost assignment of two forecasts to two measured profiles.
+
+    Both matrices have two rows and the same gene order. Each entry is a change
+    from a control group. Genes in exclude are removed before computing costs.
+    An exact tie has no preferred assignment.
+    """
+    genes = _unique(genes, "gene identifiers")
+    forecast_ids = _unique(forecast_ids, "candidate identifiers")
+    observed_ids = _unique(observed_ids, "sample identifiers")
     if len(forecast_ids) != 2 or len(observed_ids) != 2:
-        raise ValueError("Provide exactly two forecasts and two anonymous measurements")
-    f, o = (np.asarray(x, dtype=np.float64) for x in (forecasts, observed))
+        raise ValueError("Provide exactly two forecasts and two measurements")
+    f, o = (np.asarray(x, dtype=float) for x in (forecasts, observed))
     if f.shape != (2, len(genes)) or o.shape != f.shape:
-        raise ValueError("Both matrices must be two by the number of panel genes")
-    excluded = set(exclude)
+        raise ValueError("Each matrix needs two rows and one column per named gene")
+
+    excluded = set(_unique(exclude, "excluded genes", allow_empty=True))
     keep = np.array([g not in excluded for g in genes])
-    if not keep.any() or not np.isfinite(f[:, keep]).all() or not np.isfinite(o[:, keep]).all():
-        raise ValueError("A common finite downstream panel with at least one gene is required")
     a, b = f[:, keep], o[:, keep]
+    if not keep.any() or not np.isfinite(a).all() or not np.isfinite(b).all():
+        raise ValueError("Provide at least one retained gene and finite entries for all retained genes")
     with np.errstate(over="raise", invalid="raise"):
         direct = float(np.square(a - b).sum())
         swapped = float(np.square(a - b[::-1]).sum())
-        # This is one half of swapped minus direct, without subtracting two large cost sums.
-        margin = float(np.dot(a[0] - a[1], b[0] - b[1]))
-    tie = margin == 0
-    order = observed_ids if margin > 0 else list(reversed(observed_ids))
-    return {"genes_used": int(keep.sum()), "genes_excluded": int((~keep).sum()), "direct_cost": direct,
-            "swapped_cost": swapped, "tie": tie, "assignment": None if tie else dict(zip(forecast_ids, order))}
+        # Evaluate half the difference in costs without subtracting two large sums.
+        margin = float(np.sum((a[0] - a[1]) * (b[0] - b[1])))
+    order = observed_ids if margin > 0 else observed_ids[::-1]
+    return {
+        "genes_used": int(keep.sum()),
+        "genes_excluded": int((~keep).sum()),
+        "direct_cost": direct,
+        "swapped_cost": swapped,
+        "tie": margin == 0,
+        "assignment": None if margin == 0 else dict(zip(forecast_ids, order)),
+    }
+
+
+def _rows(path, required, single_column=False):
+    with Path(path).open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        fields = _unique(reader.fieldnames or [], "column names")
+        if not set(required) <= set(fields) or (single_column and fields != required):
+            raise ValueError(f"{path} must contain {', '.join(required)}")
+        rows = list(reader)
+    if any(None in row or None in row.values() for row in rows):
+        raise ValueError(f"Expected rectangular CSV data in {path}")
+    return rows
 
 
 def match_files(forecasts, observed, panel, exclude):
-    _, p = read_table(panel, ["canonical_gene"])
-    genes = unique((r["canonical_gene"] for r in p), "panel genes")
-    # An experiment without direct target genes in the panel may use a header-only exclusion file.
-    import csv
-    with open(exclude, encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
-        if reader.fieldnames != ["canonical_gene"]:
-            raise ValueError("The screening-library exclusion file requires one canonical_gene column")
-        excluded = [row["canonical_gene"] for row in reader]
-    if any(not x or x != x.strip() for x in excluded) or len(excluded) != len(set(excluded)):
-        raise ValueError("Excluded genes must be unique nonempty identifiers")
-    keep = [g for g in genes if g not in set(excluded)]
+    """Read profile CSVs, aligning gene columns by identifier."""
+    def identifiers(path, allow_empty):
+        rows = _rows(path, ["canonical_gene"], single_column=True)
+        return _unique([r["canonical_gene"] for r in rows], "gene identifiers", allow_empty)
+
+    genes = identifiers(panel, False)
+    excluded = set(identifiers(exclude, True))
+    if "sample_id" in genes:
+        raise ValueError("sample_id is reserved for the row identifier")
+    keep = [g for g in genes if g not in excluded]
     ids, values = [], []
     for path in (forecasts, observed):
-        _, rows = read_table(path, ["sample_id", *keep])
+        rows = _rows(path, ["sample_id", *keep])
         ids.append([r["sample_id"] for r in rows])
-        values.append(np.array([[float(r[g]) if g in keep else 0.0 for g in genes] for r in rows]))
+        values.append([[0.0 if g in excluded else float(r[g]) for g in genes] for r in rows])
     return match_profiles(*values, *ids, genes, excluded)

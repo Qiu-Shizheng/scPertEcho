@@ -1,5 +1,8 @@
-"""scPertEcho single-cell perturbation prediction and profile matching."""
-from .matching import match_profiles
+"""Perturbation response prediction, profile matching and benchmark statistics."""
 
-__version__ = "1.0.0"
-__all__ = ["match_profiles"]
+from .matching import match_profiles
+from .metrics import score_profiles
+from .reproduce import reproduce
+
+__version__ = "2.0.0"
+__all__ = ["match_profiles", "score_profiles", "reproduce"]
